@@ -1,6 +1,7 @@
 {
   "domain": "chargebuddy_companion",
   "name": "ChargeBuddy Companion",
+  "categories": ["energy.ev_charging"],
   "codeowners": ["@ewalk40"],
   "config_flow": true,
   "documentation": "https://github.com/ewalk40/ha-chargebuddy-companion#readme",
