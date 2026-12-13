@@ -1,0 +1,150 @@
+{
+  "title": "ChargeBuddy Companion",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Emporia",
+        "description": "Use your native Emporia email and password. Google or Apple sign-in is unavailable. Home Assistant stores credentials in the config entry. Backups may contain them.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect your charger",
+        "description": "Use your native Emporia email and password. Google or Apple sign-in is unavailable. Home Assistant stores credentials in the config entry. Backups may contain them.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "charger": {
+        "title": "Select an EV charger",
+        "data": {
+          "charger": "Charger"
+        }
+      },
+      "preferences": {
+        "title": "Charging preferences",
+        "description": "Daily times use Home Assistant local time. Identical times run once. Manual and scheduled syncs share a cooldown.",
+        "data": {
+          "automatic_sync": "Enable automatic sync",
+          "first_enabled": "Enable first sync",
+          "first_time": "First sync time",
+          "second_enabled": "Enable second sync",
+          "second_time": "Second sync time",
+          "minimum_kwh": "Minimum displayed energy",
+          "initial_days": "Initial history request",
+          "lookback_days": "Routine lookback",
+          "cooldown_minutes": "Manual sync cooldown"
+        },
+        "data_description": {
+          "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
+          "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
+          "initial_days": "Up to 30 days, retrieved gradually in windows of up to 3 days. Available history may be shorter."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Check your Emporia email and password. Additional sign-in challenges are unsupported.",
+      "cannot_connect": "Unable to reach Emporia. Check your connection and try again.",
+      "rate_limited": "Emporia has limited requests. Wait before trying again.",
+      "invalid_response": "Emporia returned an unexpected response. Try again later.",
+      "no_chargers": "No EV chargers were found on this account.",
+      "missing_charger": "Sign in with an account that has access to the configured charger.",
+      "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
+    },
+    "abort": {
+      "already_configured": "This charger is already configured.",
+      "already_in_progress": "Setup is already in progress for this charger.",
+      "reauth_successful": "Emporia credentials updated.",
+      "wrong_account": "The charger does not match this entry."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Charging preferences",
+        "description": "Daily times use Home Assistant local time. Identical times run once. Manual and scheduled syncs share a cooldown.",
+        "data": {
+          "automatic_sync": "Enable automatic sync",
+          "first_enabled": "Enable first sync",
+          "first_time": "First sync time",
+          "second_enabled": "Enable second sync",
+          "second_time": "Second sync time",
+          "minimum_kwh": "Minimum displayed energy",
+          "initial_days": "Initial history request",
+          "lookback_days": "Routine lookback",
+          "cooldown_minutes": "Manual sync cooldown"
+        },
+        "data_description": {
+          "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
+          "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
+          "initial_days": "Up to 30 days, retrieved gradually in windows of up to 3 days. Available history may be shorter."
+        }
+      }
+    },
+    "error": {
+      "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_charge_energy": {
+        "name": "Last charge energy"
+      },
+      "last_charge_start": {
+        "name": "Last charge start"
+      },
+      "last_charge_end": {
+        "name": "Last charge end"
+      },
+      "last_charge_duration": {
+        "name": "Last charge duration (seconds)"
+      },
+      "charging_history": {
+        "name": "Charging history"
+      },
+      "last_sync": {
+        "name": "Last sync"
+      },
+      "charge_time": {
+        "name": "Last charge duration"
+      },
+      "last_charge": {
+        "name": "Last charge"
+      }
+    },
+    "button": {
+      "sync": {
+        "name": "Sync"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_cooldown": {
+      "message": "Choose a shorter manual sync cooldown in the integration settings."
+    },
+    "busy": {
+      "message": "A sync is already running or the integration is unloading."
+    },
+    "cooldown": {
+      "message": "Please wait {remaining} before syncing again."
+    },
+    "rate_limited": {
+      "message": "Emporia limited requests. Check Last sync for the next allowed time."
+    },
+    "cannot_connect": {
+      "message": "Unable to reach Emporia. Check your connection and try again later."
+    },
+    "invalid_auth": {
+      "message": "Sign in to Emporia again to restore access."
+    },
+    "invalid_response": {
+      "message": "Emporia returned incomplete or invalid data. Try again after charging finishes."
+    },
+    "storage_error": {
+      "message": "Could not read or save local charging data. Check Home Assistant storage."
+    }
+  }
+}

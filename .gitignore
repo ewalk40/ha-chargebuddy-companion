@@ -1,0 +1,31 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Home Assistant and local data
+.storage/
+*.db
+*.db-*
+*.sqlite*
+*.log
+
+# Credentials and unsanitized captures
+.env
+.env.*
+secrets.*
+credentials.*
+*token*.json
+*.token
+tokens/
+captures/
+api_dumps/
+*response*.json
+*.har
+AGENTS.md
+/initial.bundle
+/dist/

@@ -1,0 +1,47 @@
+{
+  "success": [
+    {
+      "device_id": "example-charger",
+      "sessions": [
+        {
+          "session_id": "parent-1",
+          "plug_in": "2026-12-11T00:21:44.501Z",
+          "plug_out": "2026-12-11T11:14:53.551Z",
+          "sessions": [
+            {
+              "session_id": "event-1",
+              "interval": {
+                "start": "2026-12-11T00:21:49.500Z",
+                "end": "2026-12-11T00:21:55.501Z"
+              },
+              "energy_kwhs": 7.395601031555506e-05,
+              "start_reason": "PlugIn",
+              "end_reason": "Vehicle"
+            },
+            {
+              "session_id": "event-2",
+              "interval": {
+                "start": "2026-12-11T01:00:06.383Z",
+                "end": "2026-12-11T04:44:16.627Z"
+              },
+              "energy_kwhs": 36.30366061709414,
+              "start_reason": "Vehicle",
+              "end_reason": "Vehicle"
+            },
+            {
+              "session_id": "event-3",
+              "interval": {
+                "start": "2026-12-11T10:45:06.672Z",
+                "end": "2026-12-11T11:14:51.600Z"
+              },
+              "energy_kwhs": 0.6029076990760122,
+              "start_reason": "Vehicle",
+              "end_reason": "Vehicle"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "error": []
+}

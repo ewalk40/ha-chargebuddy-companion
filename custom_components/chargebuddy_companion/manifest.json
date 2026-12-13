@@ -1,0 +1,12 @@
+{
+  "domain": "chargebuddy_companion",
+  "name": "ChargeBuddy Companion",
+  "codeowners": ["@ewalk40"],
+  "config_flow": true,
+  "documentation": "https://github.com/ewalk40/ha-chargebuddy-companion#readme",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/ewalk40/ha-chargebuddy-companion/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
