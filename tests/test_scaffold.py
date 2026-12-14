@@ -18,7 +18,7 @@ class MetadataTests(unittest.TestCase):
     def test_manifest(self) -> None:
         manifest = read_json(COMPONENT / "manifest.json")
         self.assertEqual(manifest["domain"], DOMAIN)
-        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertEqual(manifest["version"], "0.2.0-rc.1")
         self.assertTrue(manifest["config_flow"])
         self.assertTrue((COMPONENT / "config_flow.py").is_file())
         self.assertTrue(manifest["codeowners"])
@@ -39,7 +39,7 @@ class MetadataTests(unittest.TestCase):
     def test_entity_names(self):
         entities = read_json(COMPONENT / "translations/en.json")["entity"]
         icons = read_json(COMPONENT / "icons.json")["entity"]
-        self.assertEqual(len(entities["sensor"]), 8)
+        self.assertEqual(len(entities["sensor"]), 14)
         for platform in ("sensor", "button"):
             self.assertEqual(set(icons[platform]), set(entities[platform]))
         self.assertEqual(entities["button"]["sync"]["name"], "Sync")

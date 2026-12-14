@@ -8,6 +8,12 @@
       "last_charge_end": {"default": "mdi:clock-end"},
       "charging_history": {"default": "mdi:history"},
       "last_charge": {"default": "mdi:battery-charging"},
+      "last_charge_start_soc": {"default": "mdi:battery-arrow-up-outline"},
+      "last_charge_end_soc": {"default": "mdi:battery-check-outline"},
+      "last_charge_soc_gained": {"default": "mdi:battery-plus-outline"},
+      "last_charge_odometer": {"default": "mdi:counter"},
+      "distance_between_charges": {"default": "mdi:map-marker-distance"},
+      "distance_since_last_charge": {"default": "mdi:road-variant"},
       "last_sync": {"default": "mdi:cloud-check-outline"}
     },
     "button": {

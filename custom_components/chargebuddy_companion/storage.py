@@ -13,6 +13,7 @@ import sqlite3
 from typing import TYPE_CHECKING
 
 from .const import DOMAIN
+from .matching import ChargeMatch, Sample, is_arrival_pulse, match_charges
 from .sessions import ChargeEvent
 
 if TYPE_CHECKING:
@@ -20,9 +21,36 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class VehicleReading:
+    entity_id: str
+    observed_at: datetime
+    value: float
+    unit: str
+
+    def __post_init__(self) -> None:
+        if not self.entity_id.startswith("sensor.") or not self.entity_id[7:].strip():
+            raise ValueError("Expected a sensor entity")
+        if self.observed_at.utcoffset() is None:
+            raise ValueError("Expected timezone-aware timestamp")
+        if type(self.value) not in (float, int) or not isfinite(self.value) or self.value < 0:
+            raise ValueError("Invalid vehicle reading")
+        if self.unit not in ("mi", "km", "%") or (self.unit == "%" and self.value > 100):
+            raise ValueError("Invalid vehicle unit or percentage")
+
+
+@dataclass(frozen=True)
+class VehicleGap:
+    """A known break in vehicle history. Never treat it as a numeric sample."""
+
+    entity_id: str
+    observed_at: datetime
+
+
+@dataclass(frozen=True)
 class History:
     count: int
     recent: tuple[ChargeEvent, ...]
+    matches: tuple[ChargeMatch, ...] = ()
 
     @property
     def latest(self) -> ChargeEvent | None:
@@ -31,10 +59,25 @@ class History:
 
 def _migrate(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 1:
+    if version == 2:
         return
-    if version != 0 or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+    if version == 0 and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+        _create_events(db)
+    elif version != 1:
         raise RuntimeError("Unrecognized ChargeBuddy database schema")
+    db.execute("""
+        CREATE TABLE vehicle_readings (
+            entity_id TEXT NOT NULL,
+            unit TEXT NOT NULL CHECK (unit IN ('mi', 'km', '%')),
+            observed_at TEXT NOT NULL,
+            value REAL NOT NULL CHECK (value >= 0 AND (unit != '%' OR value <= 100)),
+            PRIMARY KEY (entity_id, observed_at)
+        ) WITHOUT ROWID
+    """)
+    db.execute("PRAGMA user_version = 2")
+
+
+def _create_events(db: sqlite3.Connection) -> None:
     db.execute("""
         CREATE TABLE events (
             charger_id TEXT NOT NULL,
@@ -54,7 +97,6 @@ def _migrate(db: sqlite3.Connection) -> None:
         )
     """)
     db.execute("CREATE INDEX recent ON events(charger_id, start DESC, event_id DESC)")
-    db.execute("PRAGMA user_version = 1")
 
 
 _UPSERT = """
@@ -127,13 +169,38 @@ class HistoryStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self._path)) as db, db:
             db.row_factory = sqlite3.Row
-            # Serialize first-time schema creation even when the first job is a read.
-            if write or db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            # Serialize migrations even when the first job is a read.
+            if write or db.execute("PRAGMA user_version").fetchone()[0] < 2:
                 db.execute("BEGIN IMMEDIATE")
             else:
                 db.execute("BEGIN")
             _migrate(db)
             yield db
+
+    async def async_save_readings(self, readings: Sequence[VehicleReading | VehicleGap]) -> None:
+        """Merge samples from the same sensor and instant in one transaction."""
+        if readings:
+            await self._hass.async_add_executor_job(self._save_readings, tuple(readings))
+
+    def _save_readings(self, readings: tuple[VehicleReading | VehicleGap, ...]) -> None:
+        with self._transaction(write=True) as db:
+            gaps = [(r.entity_id, _utc(r.observed_at)) for r in readings if isinstance(r, VehicleGap)]
+            if gaps:
+                # Optional metadata keeps the schema 2 tables readable by beta.1.
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS vehicle_gaps (
+                        entity_id TEXT NOT NULL, observed_at TEXT NOT NULL,
+                        PRIMARY KEY (entity_id, observed_at)
+                    ) WITHOUT ROWID
+                """)
+                db.executemany("INSERT OR IGNORE INTO vehicle_gaps VALUES (?, ?)", gaps)
+            db.executemany("""
+                INSERT INTO vehicle_readings (entity_id, observed_at, value, unit)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(entity_id, observed_at) DO UPDATE SET
+                    value = excluded.value, unit = excluded.unit
+            """, ((r.entity_id, _utc(r.observed_at), r.value, r.unit)
+                  for r in readings if isinstance(r, VehicleReading)))
 
     async def async_upsert(self, events: Sequence[ChargeEvent]) -> None:
         """Commit the entire window or roll it back."""
@@ -145,13 +212,18 @@ class HistoryStore:
             now = _utc(datetime.now(UTC))
             db.executemany(_UPSERT, (_values(event, now) for event in events))
 
-    async def async_history(self, charger_id: str, minimum_kwh: float = 1.0) -> History:
+    async def async_history(
+        self, charger_id: str, minimum_kwh: float = 1.0, *,
+        soc: str | None = None, odo: str | None = None,
+    ) -> History:
         """Count all qualifying events and return up to 50 from the same snapshot."""
         if not isfinite(minimum_kwh) or minimum_kwh < 0:
             raise ValueError("Invalid energy threshold")
-        return await self._hass.async_add_executor_job(self._history, charger_id, minimum_kwh)
+        return await self._hass.async_add_executor_job(self._history, charger_id, minimum_kwh, soc, odo)
 
-    def _history(self, charger_id: str, minimum_kwh: float) -> History:
+    def _history(
+        self, charger_id: str, minimum_kwh: float, soc: str | None, odo: str | None
+    ) -> History:
         with self._transaction(write=False) as db:
             params = (charger_id, minimum_kwh)
             count = db.execute(
@@ -160,6 +232,45 @@ class HistoryStore:
             ).fetchone()[0]
             rows = db.execute(
                 "SELECT * FROM events WHERE charger_id = ? AND energy_kwh >= ? "
-                "ORDER BY start DESC, event_id DESC LIMIT 50", params,
+                "ORDER BY start DESC, event_id DESC LIMIT 51", params,
             )
-            return History(count, tuple(_event(row) for row in rows))
+            events = tuple(_event(row) for row in rows)
+
+            def lookup(entity: str, at: datetime, after: bool) -> Sample | None:
+                # Both directions use the (entity_id, observed_at) primary key.
+                direction = "> ? ORDER BY observed_at ASC" if after else "<= ? ORDER BY observed_at DESC"
+                row = db.execute(
+                    "SELECT value, unit, observed_at FROM vehicle_readings "
+                    f"WHERE entity_id = ? AND observed_at {direction} LIMIT 1",
+                    (entity, _utc(at)),
+                ).fetchone()
+                if row is None:
+                    return None
+                stamp = datetime.fromisoformat(row["observed_at"])
+                close = abs((stamp - at).total_seconds()) <= 60
+                return Sample(row["value"], row["unit"], stamp, "close" if close else "estimated")
+
+            def stationary(at: datetime, start: datetime, anchor: Sample) -> bool:
+                # Check the entire interval, including changes that later reversed.
+                if db.execute("""
+                    SELECT 1 FROM vehicle_readings WHERE entity_id = ?
+                    AND observed_at > ? AND observed_at <= ? AND (value != ? OR unit != ?) LIMIT 1
+                """, (odo, _utc(anchor.observed_at), _utc(start), anchor.value, anchor.unit)).fetchone():
+                    return False
+                transfers = db.execute("""
+                    SELECT * FROM events WHERE charger_id = ? AND start < ? AND end > ? LIMIT 2
+                """, (charger_id, _utc(start), _utc(at))).fetchall()
+                if len(transfers) > 1 or (transfers and not is_arrival_pulse(_event(transfers[0]), at)):
+                    return False
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='vehicle_gaps'").fetchone():
+                    if db.execute("""
+                        SELECT 1 FROM vehicle_gaps WHERE entity_id IN (?, ?)
+                        AND observed_at >= ? AND observed_at <= ? LIMIT 1
+                    """, (soc, odo, _utc(min(at, anchor.observed_at)), _utc(start))).fetchone():
+                        return False
+                return True
+
+            matches = ()
+            if soc or odo:
+                matches = match_charges(events, lookup, soc, odo, datetime.now(UTC), stationary)
+            return History(count, events[:50], matches)

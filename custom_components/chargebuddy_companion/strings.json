@@ -36,12 +36,16 @@
           "minimum_kwh": "Minimum displayed energy",
           "initial_days": "Initial history request",
           "lookback_days": "Routine lookback",
-          "cooldown_minutes": "Manual sync cooldown"
+          "cooldown_minutes": "Manual sync cooldown",
+          "odometer_entity": "Vehicle odometer",
+          "soc_entity": "Vehicle state of charge"
         },
         "data_description": {
+          "odometer_entity": "Select a cumulative odometer in mi or km. Readings are stored locally.",
+          "soc_entity": "Select the vehicle's battery percentage sensor. Readings are stored locally.",
           "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
           "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
-          "initial_days": "Up to 30 days, retrieved gradually in windows of up to 3 days. Available history may be shorter."
+          "initial_days": "Up to 30 days for the first charger import and for vehicle history recovery on each load. Available history may be shorter."
         }
       }
     },
@@ -52,6 +56,7 @@
       "invalid_response": "Emporia returned an unexpected response. Try again later.",
       "no_chargers": "No EV chargers were found on this account.",
       "missing_charger": "Sign in with an account that has access to the configured charger.",
+      "duplicate_sensor": "Choose a different sensor for battery percentage.",
       "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
     },
     "abort": {
@@ -75,16 +80,21 @@
           "minimum_kwh": "Minimum displayed energy",
           "initial_days": "Initial history request",
           "lookback_days": "Routine lookback",
-          "cooldown_minutes": "Manual sync cooldown"
+          "cooldown_minutes": "Manual sync cooldown",
+          "odometer_entity": "Vehicle odometer",
+          "soc_entity": "Vehicle state of charge"
         },
         "data_description": {
+          "odometer_entity": "Select a cumulative odometer in mi or km. Readings are stored locally.",
+          "soc_entity": "Select the vehicle's battery percentage sensor. Readings are stored locally.",
           "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
           "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
-          "initial_days": "Up to 30 days, retrieved gradually in windows of up to 3 days. Available history may be shorter."
+          "initial_days": "Up to 30 days for the first charger import and for vehicle history recovery on each load. Available history may be shorter."
         }
       }
     },
     "error": {
+      "duplicate_sensor": "Choose a different sensor for battery percentage.",
       "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
     }
   },
@@ -104,6 +114,24 @@
       },
       "charging_history": {
         "name": "Charging history"
+      },
+      "last_charge_start_soc": {
+        "name": "Last charge starting SoC"
+      },
+      "last_charge_end_soc": {
+        "name": "Last charge ending SoC"
+      },
+      "last_charge_soc_gained": {
+        "name": "Last charge SoC gained"
+      },
+      "last_charge_odometer": {
+        "name": "Last charge odometer"
+      },
+      "distance_between_charges": {
+        "name": "Distance between charges"
+      },
+      "distance_since_last_charge": {
+        "name": "Distance since last charge"
       },
       "last_sync": {
         "name": "Last sync"

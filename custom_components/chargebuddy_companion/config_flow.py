@@ -38,6 +38,9 @@ def _credentials(email: str) -> probatio.Schema:
     })
 
 
+VEHICLE_FIELDS = ("odometer_entity", "soc_entity")
+
+
 def _preferences(values: Mapping[str, Any]) -> probatio.Schema:
     fields = {}
     for key, default in DEFAULT_OPTIONS.items():
@@ -54,11 +57,33 @@ def _preferences(values: Mapping[str, Any]) -> probatio.Schema:
                 mode=selector.NumberSelectorMode.BOX,
                 unit_of_measurement="kWh" if energy else "min" if key == "cooldown_minutes" else "d",
             ))
+    for key in VEHICLE_FIELDS:
+        description = {"suggested_value": values[key]} if values.get(key) else {}
+        fields[probatio.Optional(key, description=description)] = selector.EntitySelector(
+            selector.EntitySelectorConfig(filter=selector.EntityFilterSelectorConfig(domain="sensor"))
+        )
     return probatio.Schema(fields)
+
+
+def _duplicate_sensor(values: dict) -> bool:
+    return bool(values.get("odometer_entity")) and values["odometer_entity"] == values.get("soc_entity")
+
+
+def _errors(values: dict | None) -> dict[str, str]:
+    if values is None:
+        return {}
+    if _duplicate_sensor(values):
+        return {"soc_entity": "duplicate_sensor"}
+    return {"base": "invalid_options"}
 
 
 def _options(values: dict[str, Any]) -> dict[str, Any] | None:
     options = dict(values)
+    for key in VEHICLE_FIELDS:
+        if not options.get(key):
+            options.pop(key, None)
+    if _duplicate_sensor(options):
+        return None
     energy = options["minimum_kwh"]
     if not isfinite(energy) or energy < 0:
         return None
@@ -165,7 +190,7 @@ class ChargeBuddyFlow(ConfigFlow, domain=DOMAIN):
             )
         return self.async_show_form(
             step_id="preferences", data_schema=_preferences(user_input or {}),
-            errors={"base": "invalid_options"} if user_input is not None else {},
+            errors=_errors(user_input),
         )
 
 
@@ -177,5 +202,5 @@ class ChargeBuddyOptions(OptionsFlowWithReload):
             return self.async_create_entry(data=options)
         return self.async_show_form(
             step_id="init", data_schema=_preferences(user_input or self.config_entry.options),
-            errors={"base": "invalid_options"} if user_input is not None else {},
+            errors=_errors(user_input),
         )

@@ -1,6 +1,30 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (unreleased)
+
+### Vehicle readings
+
+- Choose an existing Home Assistant battery percentage sensor, odometer
+  or both under **Configure**. Charger-only setups need no changes.
+- See starting and ending battery levels, charge gained, odometer at
+  charge start, distance between charges and distance since the latest charge.
+- Recover available Recorder history and collect new readings locally
+  without additional vehicle cloud requests.
+- Inspect the source timestamp and match quality for battery and odometer
+  readings. A parked vehicle can qualify for an estimated starting battery
+  level up to 24 hours old when mileage history supports it.
+
+### History and upgrades
+
+- The latest 50 qualifying events can include vehicle readings. Existing
+  event fields are unchanged. The events list stays available to dashboards
+  and is excluded from Recorder to avoid duplicating the full list.
+- Back up Home Assistant, including `.storage`, before upgrading. Keep the
+  existing charger entry. The first load upgrades the database to schema 2.
+  Rolling back to 0.1.0 requires restoring the pre-upgrade database and
+  configuration together.
+
+## 0.1.0
 
 - Set up an Emporia EV charger in Home Assistant and reconnect it if credentials change.
 - Import completed charging events manually or at two configurable local times.

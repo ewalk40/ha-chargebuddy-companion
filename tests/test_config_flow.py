@@ -32,7 +32,8 @@ def load_flow():
     entries = SimpleNamespace(
         ConfigEntry=object, ConfigFlow=Flow, ConfigFlowResult=dict, OptionsFlowWithReload=Flow
     )
-    schema = SimpleNamespace(Schema=dict, Required=lambda key, **kwargs: key)
+    schema = SimpleNamespace(Schema=dict, Optional=MagicMock(side_effect=lambda key, **kwargs: key),
+                             Required=lambda key, **kwargs: key)
     helpers = MagicMock()
     helpers.selector.SelectSelectorConfig = lambda **kwargs: kwargs
     helpers.selector.SelectSelector = lambda config: config
@@ -74,13 +75,29 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         choices = selection["data_schema"]["charger"]["options"]
         self.assertNotEqual(choices[0]["label"], choices[1]["label"])
         form = await self.flow.async_step_charger({"charger": "1"})
-        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS))
+        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity"})
         self.flow.async_set_unique_id.assert_awaited_once_with("opaque-two")
         result = await self.flow.async_step_preferences(DEFAULT_OPTIONS)
         self.assertEqual(result["data"], self.entry.data)
         self.assertEqual(result["options"], DEFAULT_OPTIONS)
         self.assertEqual(result["title"], "Garage")
         self.discover.assert_awaited_once()
+
+    async def test_vehicle_options(self):
+        flow = self.flow.async_get_options_flow(self.entry)
+        flow.config_entry = self.entry
+        both = {"odometer_entity": "sensor.distance", "soc_entity": "sensor.battery"}
+        for selection in (both, {"odometer_entity": "sensor.distance"},
+                          {"soc_entity": "sensor.battery"}, {}):
+            result = await flow.async_step_init(DEFAULT_OPTIONS | selection)
+            self.assertEqual(result["data"], DEFAULT_OPTIONS | selection)
+            self.entry.options = result["data"]
+            await flow.async_step_init()
+            for key, value in selection.items():
+                flows.probatio.Optional.assert_any_call(key, description={"suggested_value": value})
+        bad = DEFAULT_OPTIONS | both | {"soc_entity": "sensor.distance"}
+        self.assertEqual((await flow.async_step_init(bad))["errors"], {"soc_entity": "duplicate_sensor"})
+        self.client.assert_not_called()
 
     async def test_duplicate_guard(self):
         await self.flow.async_step_user(self.login)
@@ -127,7 +144,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         flow = self.flow.async_get_options_flow(self.entry)
         flow.config_entry = self.entry
         form = await flow.async_step_init()
-        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS))
+        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity"})
         for bad in ({"minimum_kwh": -1}, {"initial_days": 1.2}, {"cooldown_minutes": 0}):
             form = await flow.async_step_init(DEFAULT_OPTIONS | bad)
             self.assertEqual(form["errors"]["base"], "invalid_options")

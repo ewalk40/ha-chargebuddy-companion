@@ -1,6 +1,7 @@
 {
   "domain": "chargebuddy_companion",
   "name": "ChargeBuddy Companion",
+  "after_dependencies": ["recorder"],
   "categories": ["energy.ev_charging"],
   "codeowners": ["@ewalk40"],
   "config_flow": true,
@@ -9,5 +10,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/ewalk40/ha-chargebuddy-companion/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0-rc.1"
 }

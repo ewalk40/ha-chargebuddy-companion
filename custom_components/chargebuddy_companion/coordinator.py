@@ -41,6 +41,7 @@ class ChargeCoordinator:
         self._state = state
         self._options = {**DEFAULT_OPTIONS, **entry.options}
         self._charger = entry.data["charger_id"]
+        self._sync_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
         self._closed = False
         self._cancel: Callable[[], None] | None = None
@@ -51,7 +52,21 @@ class ChargeCoordinator:
         self.last_success: datetime | None = None
 
     async def _read(self) -> History:
-        return await self._store.async_history(self._charger, self._options["minimum_kwh"])
+        return await self._store.async_history(
+            self._charger, self._options["minimum_kwh"],
+            soc=self._options.get("soc_entity"), odo=self._options.get("odometer_entity"),
+        )
+
+    async def async_refresh_vehicle(self) -> None:
+        """Refresh local matches without changing cloud sync status or cooldown."""
+        async with self._lock:
+            if self._closed:
+                return
+            history = await self._read()
+            if not self._closed and history != self.history:
+                self.history = history
+                for listener in tuple(self._listeners):
+                    listener()
 
     async def async_load(self) -> None:
         self.history = await self._read()
@@ -184,9 +199,13 @@ class ChargeCoordinator:
         return events, older
 
     async def async_sync(self) -> None:
-        if self._closed or self._lock.locked():
+        # A vehicle refresh may briefly own the snapshot lock. Only another
+        # cloud request should cause a scheduled or manual sync to be refused.
+        if self._closed or self._sync_lock.locked():
             raise SyncError("busy")
-        async with self._lock:
+        async with self._sync_lock, self._lock:
+            if self._closed:
+                raise SyncError("busy")
             now = datetime.now(UTC)
             if until := self.status.get("next_allowed"):
                 if now < datetime.fromisoformat(until):

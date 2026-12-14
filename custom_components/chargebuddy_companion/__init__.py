@@ -9,6 +9,7 @@ from .const import DOMAIN
 from .coordinator import ChargeCoordinator
 from .emporia import EmporiaClient
 from .storage import HistoryStore
+from .vehicle import start_vehicle_collection
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -53,8 +54,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     client = EmporiaClient(
         async_get_clientsession(hass), entry.data["email"], entry.data["password"]
     )
+    store = HistoryStore(hass, entry.entry_id)
     coordinator = ChargeCoordinator(
-        entry, client, HistoryStore(hass, entry.entry_id),
+        entry, client, store,
         Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.sync"),
     )
     try:
@@ -66,6 +68,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR, Platform.BUTTON])
     coordinator.start_schedule(hass)
+    start_vehicle_collection(hass, entry, store, coordinator.async_refresh_vehicle)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

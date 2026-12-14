@@ -1,5 +1,6 @@
 """Offline platform and manual sync tests with temporary SQLite files."""
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import importlib
 import json
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from custom_components import chargebuddy_companion as integration
 from custom_components.chargebuddy_companion import emporia
 from custom_components.chargebuddy_companion.sessions import parse_history
+from custom_components.chargebuddy_companion.storage import VehicleReading
 
 
 class Entity:
@@ -157,6 +159,165 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             await self.button.async_press()
         self.assertRegex(error.exception.placeholders["remaining"], r"^\d+m \d+s$")
         self.fetch.assert_awaited_once()
+
+    async def test_optional_vehicle_entities(self):
+        soc = {"soc_entity": "sensor.example_battery"}
+        odo = {"odometer_entity": "sensor.example_distance"}
+        for options, count in ((soc, 11), (odo, 11), (soc | odo, 14), ({}, 8)):
+            await integration.async_unload_entry(self.hass, self.entry)
+            self.entry.options = {"automatic_sync": False, **options}
+            with patch.object(integration, "start_vehicle_collection"):
+                await self.load()
+            self.assertEqual(len(self.sensors), count)
+            self.assertEqual("last_charge_start_soc" in self.sensors, bool(options.get("soc_entity")))
+            self.assertEqual("distance_since_last_charge" in self.sensors, bool(options.get("odometer_entity")))
+            self.assertEqual(len({s._attr_unique_id for s in self.sensors.values()}), count)
+            self.assertTrue(all(s.native_value is None for s in self.sensors.values()))
+        self.fetch.assert_not_awaited()
+
+    async def test_vehicle_snapshot_and_history(self):
+        await integration.async_unload_entry(self.hass, self.entry)
+        soc, odo = "sensor.example_battery", "sensor.example_distance"
+        self.entry.options.update(soc_entity=soc, odometer_entity=odo)
+        with patch.object(integration, "start_vehicle_collection"):
+            await self.load()
+        start = datetime.now(UTC) - timedelta(hours=5)
+        end = start + timedelta(hours=3)
+        event = replace(self.events[1], start=start, end=end, plug_in=None, plug_out=None)
+        older = replace(event, event_id="older", start=start - timedelta(days=1),
+                        end=end - timedelta(days=1))
+        self.fetch.return_value = [event, older]
+        await self.button.async_press()
+        self.assertIsNone(self.sensors["last_charge_start_soc"].native_value)
+        history = self.sensors["charging_history"]
+        self.assertNotIn("vehicle", history.extra_state_attributes["events"][0])
+        store = self.coordinator._store
+        await store.async_save_readings([
+            VehicleReading(soc, start - timedelta(minutes=20), 63.5, "%"),
+            VehicleReading(soc, end, 90, "%"),
+            VehicleReading(odo, older.start, 100, "mi"),
+            VehicleReading(odo, start, 125, "mi"),
+            VehicleReading(odo, end + timedelta(minutes=10), 130, "mi"),
+        ])
+        await self.coordinator.async_refresh_vehicle()
+        for key, expected in {
+            "last_charge_start_soc": 63.5, "last_charge_end_soc": 90,
+            "last_charge_soc_gained": 26.5, "last_charge_odometer": 125 * 1.609344,
+            "distance_between_charges": 25 * 1.609344,
+            "distance_since_last_charge": 5 * 1.609344,
+        }.items():
+            self.assertAlmostEqual(self.sensors[key].native_value, expected)
+        from homeassistant.const import PERCENTAGE
+        self.assertEqual(self.sensors["last_charge_soc_gained"].entity_description.native_unit_of_measurement,
+                         PERCENTAGE)
+        attrs = self.sensors["last_charge_start_soc"].extra_state_attributes
+        self.assertEqual(attrs["match_quality"], "estimated")
+        events = history.extra_state_attributes["events"]
+        self.assertNotIn("sensor.example", json.dumps(events))
+        self.assertEqual(events[0]["vehicle"], {
+            "start_soc": 63.5, "start_soc_quality": "estimated",
+            "end_soc": 90, "end_soc_quality": "close", "soc_gained_pp": 26.5,
+            "odometer": 125, "odometer_quality": "close", "distance_unit": "mi",
+            "distance_between": 25,
+        })
+        self.assertNotIn("start_soc", events[1]["vehicle"])
+        await store.async_save_readings([VehicleReading(odo, end + timedelta(hours=1), 135, "mi")])
+        await self.coordinator.async_refresh_vehicle()
+        self.assertAlmostEqual(self.sensors["distance_since_last_charge"].native_value, 10 * 1.609344)
+        self.assertEqual(events, history.extra_state_attributes["events"])
+        self.fetch.assert_awaited_once()
+
+    async def test_drive_scheduled_charge_and_restart(self):
+        """Drive, charge, sync overlapping history and reload the actual SQLite file."""
+        await integration.async_unload_entry(self.hass, self.entry)
+        self.hass.config.components = set()
+        self.hass.states = NS(get=lambda entity_id: None)
+        self.entry.options.update(automatic_sync=True, initial_days=3,
+                                  soc_entity="sensor.battery", odometer_entity="sensor.distance")
+        tasks, cleanup, timers, listeners = [], [], {}, []
+
+        def create(hass, coro, name):
+            tasks.append(asyncio.create_task(coro))
+
+        def track(hass, ids, action):
+            listeners.append(action)
+            return lambda: listeners.remove(action)
+
+        def schedule(hass, action, when):
+            timers[when] = action
+            return lambda: timers.pop(when)
+
+        async def emit(entity, at, value, unit):
+            state = NS(entity_id=entity, last_changed=at, state=str(value),
+                       attributes={"unit_of_measurement": unit})
+            listeners[0](NS(data={"new_state": state, "old_state": None}))
+            await asyncio.gather(*tasks)
+            tasks.clear()
+
+        async def unload():
+            await integration.async_unload_entry(self.hass, self.entry)
+            while cleanup:
+                cleanup.pop()()
+            self.assertFalse(listeners)
+            self.assertFalse(timers)
+
+        self.entry.async_on_unload = cleanup.append
+        self.entry.async_create_task = self.entry.async_create_background_task = create
+        self.enterContext(patch.dict(sys.modules, {
+            "homeassistant.helpers.event": NS(async_track_state_change_event=track,
+                                             async_track_point_in_utc_time=schedule),
+            "homeassistant.util": NS(dt=NS(as_local=lambda t: t)),
+        }))
+        self.enterContext(patch.object(sys.modules["homeassistant.core"], "callback", lambda f: f))
+        self.enterContext(patch("custom_components.chargebuddy_companion.coordinator.datetime", Clock))
+        self.enterContext(patch("custom_components.chargebuddy_companion.storage.datetime", Clock))
+        day = datetime(2026, 1, 2, tzinfo=UTC)
+        hour = timedelta(hours=1)
+        first = replace(self.events[1], start=day, end=day + 4 * hour, plug_in=None, plug_out=None)
+        second = replace(first, event_id="second", start=day + 13 * hour, end=day + 17 * hour)
+        self.fetch.return_value = [first]
+        Clock.current = day + 6 * hour
+        await self.load()
+
+        async def fire():
+            self.assertEqual(len(timers), 1)
+            Clock.current, action = timers.popitem()
+            await action(Clock.current)
+
+        await emit("sensor.distance", day, 1000, "mi")
+        await emit("sensor.battery", day, 55, "%")
+        await emit("sensor.battery", first.end, 90, "%")
+        await fire()
+        await fire()
+        self.assertEqual(Clock.current, day + 7 * hour)
+        self.assertEqual(self.sensors["charging_history"].native_value, 1)
+        self.assertIsNone(self.sensors["distance_since_last_charge"].native_value)
+        Clock.current = day + 12 * hour
+        await emit("sensor.distance", Clock.current, 1050, "mi")
+        self.assertAlmostEqual(self.sensors["distance_since_last_charge"].native_value, 80.4672)
+        Clock.current = second.start
+        await emit("sensor.battery", Clock.current, 65, "%")
+        Clock.current = second.end
+        await emit("sensor.battery", Clock.current, 90, "%")
+        self.assertEqual(self.fetch.await_count, 2)
+        self.fetch.return_value = [second, first]
+        await fire()
+        self.assertEqual(Clock.current, day + 19 * hour)
+        self.assertEqual(self.sensors["last_charge_soc_gained"].native_value, 25)
+        self.assertAlmostEqual(self.sensors["distance_between_charges"].native_value, 80.4672)
+        self.assertIsNone(self.sensors["distance_since_last_charge"].native_value)
+        await emit("sensor.distance", Clock.current, 1051, "mi")
+        self.assertAlmostEqual(self.sensors["distance_since_last_charge"].native_value, 1.609344)
+        snapshot = self.coordinator.history
+        self.assertEqual(snapshot.count, 2)
+        self.assertEqual(snapshot.matches[1].gain, 35)
+        await unload()
+        await self.load()
+        await asyncio.gather(*tasks)
+        self.assertEqual(self.coordinator.history, snapshot)
+        self.assertEqual(self.fetch.await_count, 3)
+        self.assertEqual(len(listeners), 1)
+        await unload()
 
     async def test_cached_data_after_failure(self):
         await self.button.async_press()
