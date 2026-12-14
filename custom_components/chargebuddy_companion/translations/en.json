@@ -34,17 +34,35 @@
           "second_enabled": "Enable second sync",
           "second_time": "Second sync time",
           "minimum_kwh": "Minimum displayed energy",
+          "minimum_minutes": "Minimum charge duration",
+          "minimum_kw": "Minimum average charging power",
           "initial_days": "Initial history request",
           "lookback_days": "Routine lookback",
           "cooldown_minutes": "Manual sync cooldown",
           "odometer_entity": "Vehicle odometer",
-          "soc_entity": "Vehicle state of charge"
+          "soc_entity": "Vehicle state of charge",
+          "detect_away": "Exclude possible away charging from efficiency",
+          "charging_entity": "Vehicle charging status",
+          "vehicle_name": "Vehicle nickname",
+          "capacity_kwh": "Usable battery capacity",
+          "price_entity": "Electricity price sensor",
+          "fixed_rate": "Fixed electricity price per kWh",
+          "currency": "Currency code"
         },
         "data_description": {
           "odometer_entity": "Select a cumulative odometer in mi or km. Readings are stored locally.",
+          "detect_away": "Look for battery increases or charging signals between recorded charges. No location is collected.",
+          "charging_entity": "Optional. Select a vehicle sensor reporting on or charging only while actively charging. Used only when detection is enabled.",
+          "vehicle_name": "Optional local label for the vehicle using this charger.",
+          "capacity_kwh": "Optional usable energy in kWh for estimating consumption from battery percentage. Applies to the entire history.",
+          "price_entity": "Optional sensor in currency per kWh, for example USD/kWh. Leave both price fields blank to disable pricing.",
+          "fixed_rate": "Use instead of a sensor. Your first fixed price also estimates past charges if pricing has never been enabled.",
+          "currency": "Enter a three-letter code such as USD or EUR when pricing is enabled.",
           "soc_entity": "Select the vehicle's battery percentage sensor. Readings are stored locally.",
           "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
-          "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
+          "minimum_kwh": "Events must meet all three minimums. Set all to 0 to show everything. Stored history is preserved.",
+          "minimum_minutes": "Use 1 minute to hide brief plug-in events. Set to 0 to disable.",
+          "minimum_kw": "Energy divided by session hours. Low-power charging may also be hidden. Set to 0 to disable.",
           "initial_days": "Up to 30 days for the first charger import and for vehicle history recovery on each load. Available history may be shorter."
         }
       }
@@ -56,6 +74,10 @@
       "invalid_response": "Emporia returned an unexpected response. Try again later.",
       "no_chargers": "No EV chargers were found on this account.",
       "missing_charger": "Sign in with an account that has access to the configured charger.",
+      "invalid_detection": "Select battery percentage or a separate charging status sensor.",
+      "invalid_capacity": "Enter a positive usable capacity or leave it blank.",
+      "two_prices": "Choose either a fixed price or a price sensor.",
+      "invalid_currency": "Enter a three-letter currency code such as USD.",
       "duplicate_sensor": "Choose a different sensor for battery percentage.",
       "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
     },
@@ -78,22 +100,44 @@
           "second_enabled": "Enable second sync",
           "second_time": "Second sync time",
           "minimum_kwh": "Minimum displayed energy",
+          "minimum_minutes": "Minimum charge duration",
+          "minimum_kw": "Minimum average charging power",
           "initial_days": "Initial history request",
           "lookback_days": "Routine lookback",
           "cooldown_minutes": "Manual sync cooldown",
           "odometer_entity": "Vehicle odometer",
-          "soc_entity": "Vehicle state of charge"
+          "soc_entity": "Vehicle state of charge",
+          "detect_away": "Exclude possible away charging from efficiency",
+          "charging_entity": "Vehicle charging status",
+          "vehicle_name": "Vehicle nickname",
+          "capacity_kwh": "Usable battery capacity",
+          "price_entity": "Electricity price sensor",
+          "fixed_rate": "Fixed electricity price per kWh",
+          "currency": "Currency code"
         },
         "data_description": {
           "odometer_entity": "Select a cumulative odometer in mi or km. Readings are stored locally.",
+          "detect_away": "Look for battery increases or charging signals between recorded charges. No location is collected.",
+          "charging_entity": "Optional. Select a vehicle sensor reporting on or charging only while actively charging. Used only when detection is enabled.",
+          "vehicle_name": "Optional local label for the vehicle using this charger.",
+          "capacity_kwh": "Optional usable energy in kWh for estimating consumption from battery percentage. Applies to the entire history.",
+          "price_entity": "Optional sensor in currency per kWh, for example USD/kWh. Leave both price fields blank to disable pricing.",
+          "fixed_rate": "Use instead of a sensor. Your first fixed price also estimates past charges if pricing has never been enabled.",
+          "currency": "Enter a three-letter code such as USD or EUR when pricing is enabled.",
           "soc_entity": "Select the vehicle's battery percentage sensor. Readings are stored locally.",
           "automatic_sync": "Controls both daily syncs using the time zone set in Home Assistant.",
-          "minimum_kwh": "Enter 0 to show all events. This filter never deletes history.",
+          "minimum_kwh": "Events must meet all three minimums. Set all to 0 to show everything. Stored history is preserved.",
+          "minimum_minutes": "Use 1 minute to hide brief plug-in events. Set to 0 to disable.",
+          "minimum_kw": "Energy divided by session hours. Low-power charging may also be hidden. Set to 0 to disable.",
           "initial_days": "Up to 30 days for the first charger import and for vehicle history recovery on each load. Available history may be shorter."
         }
       }
     },
     "error": {
+      "invalid_detection": "Select battery percentage or a separate charging status sensor.",
+      "invalid_capacity": "Enter a positive usable capacity or leave it blank.",
+      "two_prices": "Choose either a fixed price or a price sensor.",
+      "invalid_currency": "Enter a three-letter currency code such as USD.",
       "duplicate_sensor": "Choose a different sensor for battery percentage.",
       "invalid_options": "Enter a nonnegative energy threshold and positive whole numbers for days and minutes."
     }
@@ -111,6 +155,21 @@
       },
       "last_charge_duration": {
         "name": "Last charge duration (seconds)"
+      },
+      "statistics_week": {
+        "name": "Charging energy this week"
+      },
+      "statistics_month": {
+        "name": "Charging energy this month"
+      },
+      "statistics_year": {
+        "name": "Charging energy this year"
+      },
+      "statistics_last_30_days": {
+        "name": "Charging energy over the last 30 days"
+      },
+      "statistics_lifetime": {
+        "name": "Charging energy all time"
       },
       "charging_history": {
         "name": "Charging history"

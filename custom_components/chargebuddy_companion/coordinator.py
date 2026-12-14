@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from math import ceil
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,8 @@ from typing import TYPE_CHECKING
 
 from .const import DEFAULT_OPTIONS
 from .emporia import AuthenticationError, ConnectionFailure, EmporiaClient, EmporiaError, RateLimited
+from .efficiency import Profile
+from .statistics import Period, Statistics
 from .storage import History, HistoryStore
 from .schedule import enabled_times, surrounding_slots
 from .sessions import ChargeEvent
@@ -47,13 +50,59 @@ class ChargeCoordinator:
         self._cancel: Callable[[], None] | None = None
         self._times = enabled_times(self._options)
         self._listeners: set[Callable[[], None]] = set()
+        self.reports: dict[Period, Statistics] = {}
+        self._cancel_midnight: Callable[[], None] | None = None
         self.history = History(0, ())
         self.status = {"status": "never_synced"}
         self.last_success: datetime | None = None
 
+    async def async_statistics(self, period: Period, local_now: datetime) -> Statistics:
+        """Read local statistics with the configured vehicle and threshold."""
+        return await self._store.async_statistics(
+            self._charger, period, local_now, minimum_kwh=self._options["minimum_kwh"],
+            minimum_minutes=self._options["minimum_minutes"],
+            minimum_kw=self._options["minimum_kw"],
+            profile=Profile(self._options.get("vehicle_name"), self._options.get("capacity_kwh"),
+                            self._options.get("soc_entity"), self._options.get("odometer_entity"),
+                            self._options.get("detect_away", False), self._options.get("charging_entity")),
+        )
+
+    async def _update_reports(self) -> None:
+        """Replace all periods together using a common local cutoff."""
+        from homeassistant.util import dt as dt_util
+
+        now = dt_util.as_local(datetime.now(UTC))
+        try:
+            self.reports = {period: await self.async_statistics(period, now) for period in Period}
+        except (sqlite3.Error, OSError, ValueError, RuntimeError):
+            # A failed aggregate must not invalidate an otherwise successful import.
+            import logging
+
+            logging.getLogger(__name__).warning("Local charging statistics unavailable")
+            self.reports = {}
+
+    async def async_start_reports(self, hass: HomeAssistant) -> None:
+        from homeassistant.helpers.event import async_track_time_change
+
+        async def midnight(_now: datetime) -> None:
+            async with self._lock:
+                if self._closed:
+                    return
+                await self._update_reports()
+                for listener in tuple(self._listeners):
+                    listener()
+
+        if not self._closed and self._cancel_midnight is None:
+            await self._update_reports()
+            self._cancel_midnight = async_track_time_change(
+                hass, midnight, hour=0, minute=0, second=0
+            )
+
     async def _read(self) -> History:
         return await self._store.async_history(
             self._charger, self._options["minimum_kwh"],
+            minimum_minutes=self._options["minimum_minutes"],
+            minimum_kw=self._options["minimum_kw"],
             soc=self._options.get("soc_entity"), odo=self._options.get("odometer_entity"),
         )
 
@@ -63,7 +112,14 @@ class ChargeCoordinator:
             if self._closed:
                 return
             history = await self._read()
-            if not self._closed and history != self.history:
+            previous = self.reports
+            if self._cancel_midnight:
+                await self._update_reports()
+            changed = previous.keys() != self.reports.keys() or any(
+                replace(old, as_of=self.reports[key].as_of) != self.reports[key]
+                for key, old in previous.items()
+            )
+            if not self._closed and (history != self.history or changed):
                 self.history = history
                 for listener in tuple(self._listeners):
                     listener()
@@ -99,6 +155,9 @@ class ChargeCoordinator:
         if self._cancel:
             self._cancel()
             self._cancel = None
+        if self._cancel_midnight:
+            self._cancel_midnight()
+            self._cancel_midnight = None
         self._listeners.clear()
         async with self._lock:
             pass
@@ -159,6 +218,8 @@ class ChargeCoordinator:
             if history is not None:
                 self.history = history
                 self.last_success = datetime.fromisoformat(self.status["last_success"])
+                if self._cancel_midnight:
+                    await self._update_reports()
         finally:
             for listener in tuple(self._listeners):
                 listener()

@@ -63,8 +63,9 @@ def is_arrival_pulse(event: ChargeEvent, observed_at: datetime) -> bool:
 def match_charges(
     events: Sequence[ChargeEvent], lookup: Lookup, soc: str | None, odo: str | None,
     now: datetime, stationary: Callable[[datetime, datetime, Sample], bool],
+    limit: int | None = 50,
 ) -> tuple[ChargeMatch, ...]:
-    """Use a 51st qualifying event only as the predecessor of the 50th."""
+    """Use one extra event as the baseline for bounded history."""
     def mileage(at: datetime) -> Sample | None:
         sample = lookup(odo, at, False) if odo else None
         if sample and sample.unit in ("mi", "km") and at - sample.observed_at <= timedelta(days=7):
@@ -73,7 +74,7 @@ def match_charges(
 
     odometers = [mileage(event.start) for event in events]
     matches = []
-    for index, event in enumerate(events[:50]):
+    for index, event in enumerate(events[:limit]):
         previous = events[index + 1] if index + 1 < len(events) else None
         following = events[index - 1] if index else None
         midpoint = event.start + (event.end - event.start) / 2

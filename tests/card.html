@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ChargeBuddy offline card checks</title>
+<script src="../www/chargebuddy-card.js"></script>
+<output>Running</output>
+<script>
+const result=document.querySelector('output');
+try {
+  const card=document.createElement('chargebuddy-card');
+  document.body.append(card);
+  const section=document.createElement('section');
+  document.body.append(section);
+  section.append(card);
+  section.style.width='340px';
+  card.setConfig({});
+  const start='2026-12-10T13:00:00Z';
+  const events=[0,1].map(i=>({
+    event_id:String(i), start:i?start:'2026-12-10T18:00:00Z', end:'2026-12-10T19:00:00Z',
+    energy_kwh:10+i,duration_seconds:3600,
+    vehicle:{start_soc:40,end_soc:60,soc_gained_pp:20,start_soc_quality:'close'},
+    cost:i?null:{amount:2,currency:'USD'}
+  }));
+  const report={period:'month',period_start:'2026-12-01T05:00:00Z',count:52,energy_kwh:620,
+    costs:[{currency:'USD',amount:2,per_session:2,per_kwh:0.2}],unpriced_count:51,
+    vehicle_name:'<img src=x>',average_energy_kwh:11.92,average_power_kw:7,duration_seconds:12345};
+  const states={
+    sensor_chargebuddy_statistics_month:{state:'620',attributes:report},
+    sensor_chargebuddy_charging_history:{state:'52',attributes:{events}},
+    sensor_chargebuddy_last_sync:{state:start,attributes:{status:'cannot_connect'}},
+    sensor_chargebuddy_statistics_week:{state:'unknown',attributes:{count:0,period:'week'}}
+  };
+  const hass={config:{time_zone:'America/New_York'},locale:{language:'en-US'},
+    states:Object.fromEntries(Object.entries(states).map(([k,v])=>[k.replace('_','.'),v]))};
+  card.hass=hass;
+  const root=card.shadowRoot;
+  const get=q=>root.querySelector(q);
+  const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+  const text=()=>get('article').textContent;
+  const change=(selector,val)=>{
+    get(selector).value=val;
+    get(selector).dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  check(text().includes('620.00') && text().includes('2 of 52'),'full totals');
+  check(text().includes('cannot connect') && text().includes('1:00 PM'),'sync and timezone');
+  check(!get('img[src=x]') && get('header img').naturalWidth!==undefined,'escaped title');
+  check(card.scrollWidth<=340,'mobile overflow '+card.scrollWidth);
+  change('#metric','Cost');
+  get('[data-bar="1"]').click();
+  get('.chartnote button').click();
+  check(get('details[open]').dataset.index==='1' && text().includes('8:00 AM'),'same day and timezone');
+  get('[data-tab="Stats"]').click();
+  check(text().includes('7.00 kW'),'stats');
+  change('#period','Week');
+  check(text().includes('No charges'),'empty');
+  change('#period','Year');
+  check(text().includes('Unavailable'),'missing');
+  change('#period','Month');
+  get('[data-tab="Dashboard"]').click();
+  for (const width of [280,340,500,780,1200,340]) {
+    section.style.width=width+'px';
+    check(card.offsetWidth===width && get('ha-card').offsetWidth===width,'section width '+width);
+    check(card.scrollWidth<=width,'overflow '+width);
+    const columns=getComputedStyle(get('.split')).gridTemplateColumns.split(' ').length;
+    check(columns===(width>680?2:1),'dashboard columns '+width);
+  }
+  section.style.width='min(780px, 100%)';
+  card.hass={...hass,themes:{darkMode:true}};
+  check(get('ha-card.dark') && card.scrollWidth<=780,'desktop dark');
+  result.textContent='PASS';
+} catch(e) {result.textContent='FAIL '+e.message;console.error(e)}
+</script>

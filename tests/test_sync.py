@@ -93,7 +93,10 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         fake = {f"homeassistant.{key}": MagicMock() for key in (
             "const", "helpers.aiohttp_client", "helpers.entity_platform", "core", "config_entries",
         )}
+        self.midnight = MagicMock()
         fake.update({
+            "homeassistant.helpers.event": NS(async_track_time_change=self.midnight),
+            "homeassistant.util": NS(dt=NS(as_local=lambda t: t)),
             "homeassistant.helpers.storage": NS(Store=lambda *args: state),
             "homeassistant.helpers.entity": NS(Entity=Entity),
             "homeassistant.helpers.device_registry": NS(DeviceInfo=dict),
@@ -125,8 +128,59 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             sensor.async_write_ha_state = MagicMock()
             await sensor.async_added_to_hass()
 
+    async def test_local_reports_rollover_and_unload(self):
+        from datetime import timezone
+
+        eastern = timezone(timedelta(hours=-5))
+        self.enterContext(patch.object(sys.modules["homeassistant.util"].dt, "as_local",
+                                       lambda t: t.astimezone(eastern)))
+        self.enterContext(patch("custom_components.chargebuddy_companion.coordinator.datetime", Clock))
+        self.enterContext(patch.object(Clock, "current", datetime(2027, 1, 1, 4, 59, tzinfo=UTC)))
+        month = self.sensors["statistics_month"]
+        self.assertIsNone(month.extra_state_attributes)
+        await self.button.async_press()
+        event = self.events[1]
+        self.assertEqual(month.native_value, event.energy_kwh)
+        attrs = json.loads(json.dumps(month.extra_state_attributes, allow_nan=False))
+        self.assertEqual(attrs["period_start"], "2026-12-01T05:00:00+00:00")
+        self.assertEqual(attrs["unpriced_count"], 1)
+        self.assertEqual(attrs["duration_seconds"], event.duration_seconds)
+        self.assertEqual(self.midnight.call_args.kwargs, dict(hour=0, minute=0, second=0))
+        callback = self.midnight.call_args.args[1]
+        Clock.current += timedelta(minutes=1)
+        await callback(Clock.current)
+        for key in ("week", "month", "year"):
+            sensor = self.sensors["statistics_" + key]
+            self.assertIsNone(sensor.native_value)
+            self.assertEqual(sensor.extra_state_attributes["count"], 0)
+        for key in ("last_30_days", "lifetime"):
+            self.assertEqual(self.sensors["statistics_" + key].native_value, event.energy_kwh)
+        await integration.async_unload_entry(self.hass, self.entry)
+        self.midnight.return_value.assert_called_once_with()
+        await self.load()
+        self.assertEqual(self.sensors["statistics_lifetime"].native_value, event.energy_kwh)
+        self.fetch.assert_awaited_once()
+
+    async def test_report_failure_keeps_sync_and_history(self):
+        with patch.object(self.coordinator, "async_statistics", side_effect=OSError), self.assertLogs(
+            "custom_components.chargebuddy_companion.coordinator", level="WARNING"
+        ):
+            await self.button.async_press()
+        self.assertIsNone(self.sensors["statistics_lifetime"].native_value)
+        self.assertEqual(self.sensors["charging_history"].native_value, 1)
+        self.assertIsNotNone(self.coordinator.last_success)
+
+    async def test_card_history_cost_on_reload(self):
+        await self.button.async_press()
+        await integration.async_unload_entry(self.hass, self.entry)
+        self.entry.options.update(fixed_rate=0.2, currency="USD")
+        await self.load()
+        event, = self.sensors["charging_history"].extra_state_attributes["events"]
+        self.assertEqual(event["cost"], {"amount": event["energy_kwh"] * 0.2, "currency": "USD"})
+        self.fetch.assert_awaited_once()
+
     async def test_startup_press_and_reload(self):
-        self.assertEqual(len(self.sensors), 8)
+        self.assertEqual(len(self.sensors), 13)
         self.assertNotIn("total_sessions", self.sensors)
         self.assertFalse(self.sensors["last_charge_duration"].entity_description.entity_registry_enabled_default)
         self.assertTrue(all(s.native_value is None for s in self.sensors.values()))
@@ -163,7 +217,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_optional_vehicle_entities(self):
         soc = {"soc_entity": "sensor.example_battery"}
         odo = {"odometer_entity": "sensor.example_distance"}
-        for options, count in ((soc, 11), (odo, 11), (soc | odo, 14), ({}, 8)):
+        for options, count in ((soc, 16), (odo, 16), (soc | odo, 19), ({}, 13)):
             await integration.async_unload_entry(self.hass, self.entry)
             self.entry.options = {"automatic_sync": False, **options}
             with patch.object(integration, "start_vehicle_collection"):
@@ -264,7 +318,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.entry.async_on_unload = cleanup.append
         self.entry.async_create_task = self.entry.async_create_background_task = create
         self.enterContext(patch.dict(sys.modules, {
-            "homeassistant.helpers.event": NS(async_track_state_change_event=track,
+            "homeassistant.helpers.event": NS(async_track_state_change_event=track, async_track_time_change=self.midnight,
                                              async_track_point_in_utc_time=schedule),
             "homeassistant.util": NS(dt=NS(as_local=lambda t: t)),
         }))

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .const import DOMAIN
 from .coordinator import ChargeCoordinator
 from .emporia import EmporiaClient
+from .pricing import start_pricing
 from .storage import HistoryStore
 from .vehicle import start_vehicle_collection
 
@@ -60,13 +61,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.sync"),
     )
     try:
+        await start_pricing(hass, entry, store)
         await coordinator.async_load()
     except (sqlite3.Error, OSError, ValueError, TypeError, RuntimeError):
         from homeassistant.exceptions import ConfigEntryNotReady
 
         raise ConfigEntryNotReady("Unable to load local charging history or sync state") from None
     entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR, Platform.BUTTON])
+    await coordinator.async_start_reports(hass)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR, Platform.BUTTON])
+    except BaseException:
+        await coordinator.async_close()
+        raise
     coordinator.start_schedule(hass)
     start_vehicle_collection(hass, entry, store, coordinator.async_refresh_vehicle)
 

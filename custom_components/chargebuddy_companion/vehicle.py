@@ -8,6 +8,7 @@ import logging
 import sqlite3
 from typing import TYPE_CHECKING
 
+from .away import ChargingSignal
 from .const import DEFAULT_OPTIONS
 from .storage import HistoryStore, VehicleGap, VehicleReading
 
@@ -32,15 +33,19 @@ def _reading(state: State | None, sources: dict[str, tuple[str, ...]]) -> Vehicl
 
 def _observation(
     state: State | None, sources: dict[str, tuple[str, ...]]
-) -> VehicleReading | VehicleGap | None:
+) -> VehicleReading | VehicleGap | ChargingSignal | None:
     if state is None or state.entity_id not in sources:
+        return None
+    if sources[state.entity_id] == ("charging",):
+        if not state.attributes.get("restored") and state.state.lower() in ("on", "charging"):
+            return ChargingSignal(state.entity_id, state.last_changed)
         return None
     return _reading(state, sources) or VehicleGap(state.entity_id, state.last_changed)
 
 
 def _history(
     hass: HomeAssistant, sources: dict[str, tuple[str, ...]], start: datetime, end: datetime
-) -> list[VehicleReading | VehicleGap]:
+) -> list[VehicleReading | VehicleGap | ChargingSignal]:
     """Read actual changes only. Recorder can otherwise synthesize a window-start state."""
     from homeassistant.components.recorder.history import get_significant_states
 
@@ -57,7 +62,7 @@ Refresh = Callable[[], Awaitable[None]]
 
 
 async def _save(
-    store: HistoryStore, readings: list[VehicleReading | VehicleGap], refresh: Refresh | None,
+    store: HistoryStore, readings: list[VehicleReading | VehicleGap | ChargingSignal], refresh: Refresh | None,
 ) -> bool:
     try:
         await store.async_save_readings(readings)
@@ -100,6 +105,8 @@ def start_vehicle_collection(
         for key, units in (("odometer_entity", ("mi", "km")), ("soc_entity", ("%",)))
         if (entity_id := entry.options.get(key))
     }
+    if entry.options.get("detect_away") and (entity := entry.options.get("charging_entity")):
+        sources[entity] = ("charging",)
     if not sources:
         return
 

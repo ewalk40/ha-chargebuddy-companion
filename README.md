@@ -6,7 +6,11 @@ Track completed charges from an Emporia EV charger in Home Assistant.
 Each transfer has its own start time, end time and charger-side energy,
 even when the vehicle stays plugged in between transfers.
 
-**Version 0.2.0 preview** adds optional vehicle readings. Select an existing
+**Version 0.3.0-beta.1** adds local reporting sensors and the ChargeBuddy
+dashboard card. For this test ZIP follow [the beta installation guide](INSTALL.md).
+Marketplace installations may serve a different version.
+
+Vehicle readings are optional. Select an existing
 Home Assistant battery sensor, odometer, or both to see how much charge
 the vehicle gained and how far it traveled between charges. No specific
 vehicle integration is required. Version 0.1.0 supports charger data only.
@@ -25,6 +29,89 @@ ChargeBuddy Companion is an unofficial, read-only integration. It uses
 Emporia's cloud service for sign-in and synchronization. The API can change
 without notice. Home Assistant loads cached history from SQLite, so viewing
 a dashboard never requests data from Emporia.
+
+## Development preview · Local charging statistics
+
+The development checkout adds five energy sensors. Their suggested IDs
+start with `sensor.chargebuddy_statistics_` and end with `week`, `month`,
+`year`, `last_30_days` or `lifetime`. Home Assistant may assign different IDs.
+
+Each state shows qualifying charger energy in kWh. A period with no charges
+has an unknown energy state and a count of zero after a successful sync.
+Periods use the charge start in Home Assistant local time. Weeks begin on
+Monday. The 30-day period includes today and the preceding 29 calendar days.
+Lifetime covers only imported history. Missing history can reduce totals.
+
+Attributes include `period_start` (UTC, null for lifetime), `count`, `energy_kwh`,
+`duration_seconds`, `average_energy_kwh`, `average_duration_seconds`,
+`average_power_kw`, and the first and last charge start times in UTC.
+`costs` groups estimates by currency. Check `unpriced_count` for gaps.
+`efficiency` includes distance units and the number of usable intervals
+when vehicle data is configured.
+
+Reports refresh from SQLite on setup, successful imports, vehicle history
+updates and local midnight, even with automatic sync off. Dashboard reads
+use cached values. Check Last sync for the age of the underlying data.
+
+## ChargeBuddy dashboard card (development)
+
+Use the card with the matching development integration. The 0.2 release
+candidate does not expose reporting sensors. The card is a standalone
+JavaScript module with no build step or external requests.
+
+1. Copy `www/chargebuddy-card.js` to `/config/www/chargebuddy-card.js`.
+   If you just created the www directory, restart Home Assistant.
+2. In Settings → Dashboards → Resources (advanced mode), add
+   `/local/chargebuddy-card.js?v=0.3.0-beta.1` as a JavaScript module. If you manage
+   resources in YAML, use that URL with type `module` instead.
+3. Reload the dashboard. Add ChargeBuddy from the picker or add a manual card.
+
+```yaml
+type: custom:chargebuddy-card
+period: month
+```
+
+Dashboard shows the latest charge in the selected period and full-period
+totals. Choose a chart bar and select Details to expand that exact charge.
+Stats shows averages and vehicle estimates. History shows up to the latest
+50 qualifying charges, filtered by the selected period. The chart and
+battery-level averages use those recent readings. Period totals come from
+SQLite and can cover more than 50 charges.
+
+The card fills the available section width and adjusts its height to the selected tab.
+If a saved layout limits the card, set `grid_options` to
+`{columns: full, rows: auto}` on the card. Widen the section itself if needed.
+The dashboard stacks at 680 px and below.
+
+The card follows the Home Assistant theme and configured time zone.
+Pricing, vehicle sensors and filters belong in the integration options.
+Charges without continuous rate coverage are unpriced. Mixed currencies
+stay separate. Negative cost bars show magnitude in orange with signed labels.
+An unavailable report shows its expected entity ID.
+
+The card looks for ChargeBuddy sensors in the Home Assistant entity registry.
+With multiple chargers, set `entities.charging_history` to select a device.
+If discovery is unavailable, specify the sensor IDs explicitly.
+Use IDs from the same device. Omit any unchanged defaults. The period can
+be `week`, `month`, `last_30_days`, `year` or `lifetime`.
+
+```yaml
+type: custom:chargebuddy-card
+title: Garage
+period: last_30_days
+entities:
+  charging_history: sensor.chargebuddy_charging_history
+  last_sync: sensor.chargebuddy_last_sync
+  week: sensor.chargebuddy_statistics_week
+  month: sensor.chargebuddy_statistics_month
+  last_30_days: sensor.chargebuddy_statistics_last_30_days
+  year: sensor.chargebuddy_statistics_year
+  lifetime: sensor.chargebuddy_statistics_lifetime
+```
+
+For offline checks run `node tests/card.test.cjs` and open `tests/card.html`
+in a browser. The fixture uses synthetic readings and displays PASS or a
+failure message above the card.
 
 ## Installation
 
@@ -62,8 +149,7 @@ into your Home Assistant configuration directory under `custom_components/`.
 Check that `custom_components/chargebuddy_companion/manifest.json` exists
 and restart Home Assistant.
 
-For a local preview ZIP containing just `chargebuddy_companion/`, extract
-it directly into `/config/custom_components/`. Avoid nesting two folders
+The beta ZIP also includes a separate `www/` folder. Avoid nesting two folders
 with the same name. When switching installation methods, keep the existing
 entry. Removing and adding the charger again creates a different history file.
 
@@ -280,9 +366,37 @@ are matched by charger and event ID. Corrections retain the first import
 time, and missing events never delete earlier history.
 
 `async_history` returns the qualifying count and up to 50 recent events.
-The default 1 kWh minimum applies only to queries. Set it to zero to include
-all events. This filter cannot distinguish preconditioning from a small charge.
+The minimum energy (default 1 kWh), duration (default 0 minutes) and average
+power (default 0 kW) apply together to local queries. A charge must meet
+or exceed every enabled minimum. Average power is delivered kWh divided by
+elapsed hours. Set all three to zero to show every stored event.
+
+For example, with energy and power set to zero, a one-minute minimum hides
+six-second plug-in events and keeps a 0.6 kWh, 30-minute top-up. A 3 kW
+minimum would also hide that top-up, including legitimate slow charging.
+These filters cannot identify preconditioning with certainty.
+
+Filters apply before the recent-history limit and to the latest charge,
+distance baselines, period statistics and cost estimates. Hidden events
+remain in local storage and still inform parked-vehicle and away-charging
+checks. Lowering a minimum restores eligible events without another import.
 If no event qualifies, the latest event is absent.
+
+## Local statistics (0.3.0 development)
+
+The internal `HistoryStore.async_statistics` query accepts a charger ID,
+a period and a timezone-aware local reference time. Pass the Home Assistant
+time zone, configured session thresholds and the first weekday (Monday is
+0, Sunday is 6). It returns totals for completed transfers through that
+instant. Week, month and year start at local midnight. The rolling 30-day
+view includes today and 29 prior calendar days. Lifetime includes all
+recorded qualifying sessions for this charger.
+
+Overnight charges belong to the day they started. Average power divides
+total delivered kWh by active charging hours. Empty periods have zero
+recorded events and undefined averages. The first and last charge timestamps
+describe the available data. They cannot establish that every charge was
+imported. Dashboard and sensor wiring are still pending.
 
 ## Development
 
@@ -297,6 +411,75 @@ python -m unittest discover -s tests -v
 
 Keep raw API responses in the ignored `captures/` directory. Use only
 sanitized fixtures in tests. Never commit credentials or local databases.
+
+## Optional electricity estimates (0.3 development)
+
+Leave both price fields empty to keep pricing off. Choose a fixed price per
+kWh or an electricity sensor with an exact unit such as USD/kWh. Enter the
+matching three-letter currency code. Zero and negative prices are valid.
+If your first pricing choice is fixed, that estimate covers older imports too.
+Later changes and disabling take effect on reload and preserve previous rates.
+
+Sensor changes are saved locally. On setup, Home Assistant Recorder can
+supply history within the initial import window (up to 30 days). Each rate
+holds until the next observed change. Missed changes during downtime can
+therefore affect estimates. Missing initial coverage, explicit unavailable
+states, incompatible units or a mid-charge currency change leave a session
+unpriced. A later valid reading resumes coverage for subsequent sessions.
+
+The internal reports estimate cost by assuming constant power during each
+charge. They group priced sessions by currency, track unpriced counts and
+divide each subtotal by its priced energy for the average rate. They exclude
+fees and do no currency conversion. The dashboard and cost entities are
+still pending. No extra Emporia requests are made.
+
+## Vehicle efficiency (0.3 development)
+
+Each charger can have one optional nickname and usable battery capacity in
+kWh. Use the existing odometer and battery percentage selectors for that
+vehicle. Changing the profile reinterprets stored readings for all periods.
+
+The internal reports assign distance to the later qualifying charge and
+can use a predecessor outside the reporting period. The newest matched
+odometer determines miles or kilometres. Reports use the full local history.
+
+- Distance per charger kWh divides total paired distance by energy delivered
+  at the corresponding later charges. This works best with similar end
+  percentages. It includes charging losses and can include accessory loads.
+- Battery distance per kWh uses usable capacity times the drop in charge
+  fraction from the previous end to the next start. It needs both readings
+  and includes parked consumption. Both ratios use only their own matched
+  intervals and report sample counts.
+- Equivalent charge cycles sum known percentage gains divided by 100.
+  This covers qualifying charges with matched readings only.
+
+Zero distance, missing mileage and known nonpositive battery drops are
+excluded from the ratios. Unrecorded charging elsewhere can inflate either
+estimate even when the battery percentage falls overall. Shared chargers,
+missing readings and changes in usable capacity also affect accuracy.
+
+### Possible away charging (opt-in)
+
+Enable **Exclude possible away charging from efficiency** to check the time
+between qualifying home charges. Select the vehicle battery percentage,
+an active charging status sensor, or both. The status sensor must report
+`on` or `charging` (case insensitive) only while actively charging.
+A plug connection alone is insufficient. Disabling clears the status
+selection and stops collecting new charging signals. Previously recorded
+signal timestamps and entity IDs remain local. No GPS or extra cloud
+requests are involved.
+
+The initial heuristic flags a rise of at least five percentage points
+within six hours, or a charging signal outside recorded charger events.
+Known battery history gaps reset the comparison. All stored home events,
+including filtered top-ups, have a ten-minute buffer on either side.
+The report counts each affected interval once and excludes it from both
+efficiency ratios. Home session counts, energy, cost and charge cycles
+stay unchanged. The Stats tab shows the number of flagged intervals.
+
+These flags cannot establish location or actual energy. Regeneration,
+battery recalibration, delayed signals and missing home history can cause
+false positives. Small top-ups and sparse readings can escape detection.
 
 ## License
 

@@ -50,18 +50,37 @@ def _preferences(values: Mapping[str, Any]) -> probatio.Schema:
         elif isinstance(default, str):
             fields[field] = selector.TimeSelector()
         else:
-            energy = key == "minimum_kwh"
+            units = {"minimum_kwh": "kWh", "minimum_minutes": "min", "minimum_kw": "kW"}
+            threshold = key in units
             fields[field] = selector.NumberSelector(selector.NumberSelectorConfig(
-                min=0 if energy else 1,
-                step="any" if energy else 1,
+                min=0 if threshold else 1,
+                step="any" if threshold else 1,
                 mode=selector.NumberSelectorMode.BOX,
-                unit_of_measurement="kWh" if energy else "min" if key == "cooldown_minutes" else "d",
+                unit_of_measurement=units.get(key, "min" if key == "cooldown_minutes" else "d"),
             ))
-    for key in VEHICLE_FIELDS:
+    for key in (*VEHICLE_FIELDS, "price_entity"):
         description = {"suggested_value": values[key]} if values.get(key) else {}
         fields[probatio.Optional(key, description=description)] = selector.EntitySelector(
             selector.EntitySelectorConfig(filter=selector.EntityFilterSelectorConfig(domain="sensor"))
         )
+    fields[probatio.Required("detect_away", default=values.get("detect_away", False))] = (
+        selector.BooleanSelector()
+    )
+    for key, control in (
+        ("charging_entity", selector.EntitySelector(selector.EntitySelectorConfig(
+            filter=selector.EntityFilterSelectorConfig(domain=["sensor", "binary_sensor"]),
+        ))),
+        ("vehicle_name", selector.TextSelector(selector.TextSelectorConfig())),
+        ("capacity_kwh", selector.NumberSelector(selector.NumberSelectorConfig(
+            min=0, step="any", mode=selector.NumberSelectorMode.BOX, unit_of_measurement="kWh",
+        ))),
+        ("fixed_rate", selector.NumberSelector(selector.NumberSelectorConfig(
+            step="any", mode=selector.NumberSelectorMode.BOX,
+        ))),
+        ("currency", selector.TextSelector(selector.TextSelectorConfig())),
+    ):
+        hint = {"suggested_value": values[key]} if key in values else {}
+        fields[probatio.Optional(key, description=hint)] = control
     return probatio.Schema(fields)
 
 
@@ -72,21 +91,70 @@ def _duplicate_sensor(values: dict) -> bool:
 def _errors(values: dict | None) -> dict[str, str]:
     if values is None:
         return {}
+    capacity = values.get("capacity_kwh")
+    if capacity is not None and (not isfinite(capacity) or capacity <= 0):
+        return {"capacity_kwh": "invalid_capacity"}
+    if values.get("detect_away") and not _valid_detection(values):
+        return {"charging_entity": "invalid_detection"}
     if _duplicate_sensor(values):
         return {"soc_entity": "duplicate_sensor"}
+    if values.get("price_entity") and values.get("fixed_rate") is not None:
+        return {"price_entity": "two_prices"}
+    if values.get("price_entity") or values.get("fixed_rate") is not None:
+        if not _currency(values):
+            return {"currency": "invalid_currency"}
     return {"base": "invalid_options"}
+
+
+def _valid_detection(values: dict) -> bool:
+    status = values.get("charging_entity")
+    if not status:
+        return bool(values.get("soc_entity"))
+    return status not in (values.get("soc_entity"), values.get("odometer_entity"))
+
+
+def _currency(values: dict) -> str | None:
+    code = (values.get("currency") or "").strip()
+    return code.upper() if len(code) == 3 and code.isascii() and code.isalpha() else None
 
 
 def _options(values: dict[str, Any]) -> dict[str, Any] | None:
     options = dict(values)
-    for key in VEHICLE_FIELDS:
+    for key in (*VEHICLE_FIELDS, "price_entity"):
         if not options.get(key):
             options.pop(key, None)
+    if not options.get("detect_away"):
+        options.pop("detect_away", None)
+        options.pop("charging_entity", None)
+    elif not _valid_detection(options):
+        return None
+    elif not options.get("charging_entity"):
+        options.pop("charging_entity", None)
     if _duplicate_sensor(options):
         return None
-    energy = options["minimum_kwh"]
-    if not isfinite(energy) or energy < 0:
+    name = (options.pop("vehicle_name", None) or "").strip()
+    if name:
+        options["vehicle_name"] = name
+    capacity = options.pop("capacity_kwh", None)
+    if capacity is not None:
+        if not isfinite(capacity) or capacity <= 0:
+            return None
+        options["capacity_kwh"] = capacity
+    fixed = options.get("fixed_rate")
+    if fixed is None:
+        options.pop("fixed_rate", None)
+    elif not isfinite(fixed) or options.get("price_entity"):
         return None
+    if fixed is not None or options.get("price_entity"):
+        if not (code := _currency(options)):
+            return None
+        options["currency"] = code
+    else:
+        options.pop("currency", None)
+    for key in ("minimum_kwh", "minimum_minutes", "minimum_kw"):
+        value = options.get(key, DEFAULT_OPTIONS[key])
+        if not isfinite(value) or value < 0:
+            return None
     for key in ("initial_days", "lookback_days", "cooldown_minutes"):
         value = options[key]
         if not isfinite(value) or value < 1 or int(value) != value:

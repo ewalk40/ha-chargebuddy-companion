@@ -1,5 +1,6 @@
 """Charge history sensors backed entirely by the local snapshot."""
 
+from dataclasses import asdict
 from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
@@ -11,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import ChargeCoordinator
 from .entity import ChargeEntity
 from .matching import ChargeMatch, Sample
+from .statistics import Period
 
 SENSORS = (
     SensorEntityDescription(key="last_charge"),
@@ -84,6 +86,7 @@ async def async_setup_entry(
         entities.extend(VehicleSensor(entry.runtime_data, desc) for desc in SOC_SENSORS)
     if entry.options.get("odometer_entity"):
         entities.extend(VehicleSensor(entry.runtime_data, desc) for desc in DISTANCE_SENSORS)
+    entities.extend(StatisticsSensor(entry.runtime_data, period) for period in Period)
     async_add_entities(entities)
 
 
@@ -129,6 +132,7 @@ class ChargeSensor(ChargeEntity, SensorEntity):
             return dict(self.coordinator.status)
         if self.entity_description.key == "charging_history":
             history = self.coordinator.history
+            costs = dict(history.costs)
             vehicle = {m.event_id: _vehicle_attributes(m) for m in history.matches}
             return {"events": [
                 {
@@ -137,6 +141,8 @@ class ChargeSensor(ChargeEntity, SensorEntity):
                     "end": event.end.isoformat(),
                     "energy_kwh": event.energy_kwh,
                     "duration_seconds": event.duration_seconds,
+                    **({"cost": {"amount": cost.amount, "currency": cost.currency}}
+                       if (cost := costs.get(event.event_id)) else {}),
                     **({"vehicle": vehicle[event.event_id]} if vehicle.get(event.event_id) else {}),
                 }
                 for event in history.recent
@@ -187,3 +193,51 @@ class VehicleSensor(ChargeSensor):
         if (match := self._match) and (sample := self._sample(match)):
             return {"match_quality": sample.quality, "observed_at": sample.observed_at.isoformat()}
         return None
+
+
+class StatisticsSensor(ChargeSensor):
+    """One local energy total per period, with bounded card data."""
+
+    def __init__(self, coordinator: ChargeCoordinator, period: Period) -> None:
+        self.period = period
+        super().__init__(coordinator, SensorEntityDescription(
+            key=f"statistics_{period.value}",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=2,
+        ))
+
+    @property
+    def native_value(self) -> float | None:
+        report = self.coordinator.reports.get(self.period)
+        return report.energy_kwh if report and report.count else None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        report = self.coordinator.reports.get(self.period)
+        if not report or (not report.count and not self.coordinator.last_success):
+            return None
+        efficiency = report.efficiency
+        return {
+            "period": self.period.value,
+            "period_start": report.start.isoformat() if report.start else None,
+            "count": report.count,
+            "energy_kwh": report.energy_kwh,
+            "duration_seconds": report.duration_seconds,
+            "average_energy_kwh": report.average_energy_kwh,
+            "average_duration_seconds": report.average_duration_seconds,
+            "average_power_kw": report.average_power_kw,
+            "first_charge": report.first_charge.isoformat() if report.first_charge else None,
+            "last_charge": report.last_charge.isoformat() if report.last_charge else None,
+            "vehicle_name": report.vehicle_name,
+            "unpriced_count": report.unpriced_count,
+            "costs": [
+                {**asdict(cost), "per_session": cost.per_session, "per_kwh": cost.per_kwh}
+                for cost in report.costs
+            ],
+            "efficiency": None if efficiency is None else {
+                **asdict(efficiency),
+                "distance_per_kwh": efficiency.distance_per_kwh,
+                "battery_distance_per_kwh": efficiency.battery_distance_per_kwh,
+            },
+        }

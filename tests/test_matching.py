@@ -9,7 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
 
+from custom_components.chargebuddy_companion.away import ChargingSignal
 from custom_components.chargebuddy_companion.coordinator import ChargeCoordinator, SyncError
+from custom_components.chargebuddy_companion.efficiency import Profile
+from custom_components.chargebuddy_companion.statistics import Period
 from custom_components.chargebuddy_companion.sessions import ChargeEvent
 from custom_components.chargebuddy_companion.storage import HistoryStore, VehicleGap, VehicleReading
 
@@ -41,6 +44,128 @@ class MatchingTests(unittest.IsolatedAsyncioTestCase):
                                async_add_executor_job=asyncio.to_thread)
         self.store = HistoryStore(hass, "example")
         await self.store.async_upsert([charge("latest", START), charge("first", START - 48 * HOUR)])
+
+    async def away_report(self, enabled=True):
+        await self.store.async_save_readings([
+            odo(START - 48 * HOUR, 100), odo(START, 160),
+            soc(END - 48 * HOUR, 90), soc(START, 60), soc(END, 85),
+        ])
+        return await self.store.async_statistics(
+            "charger", Period.LIFETIME, END,
+            profile=Profile("EV", 80, SOC, ODO, enabled, "binary_sensor.charging"),
+        )
+
+    async def test_mid_trip_recharge(self):
+        await self.store.async_save_readings([
+            soc(START - 10 * HOUR, 40), soc(START - 9 * HOUR, 43), soc(START - 8 * HOUR, 46)
+        ])
+        before = await self.away_report(False)
+        after = await self.away_report()
+        self.assertEqual(before.efficiency.intervals, 1)
+        self.assertEqual(after.efficiency.suspected_away_intervals, 1)
+        self.assertEqual(after.efficiency.intervals, 0)
+        self.assertEqual(after.efficiency.battery_intervals, 0)
+        self.assertEqual(before.energy_kwh, after.energy_kwh)
+        self.assertEqual(before.efficiency.charge_cycles, after.efficiency.charge_cycles)
+
+    async def test_status_only(self):
+        await self.store.async_save_readings([ChargingSignal("sensor.status", START - HOUR)])
+        report = await self.store.async_statistics(
+            "charger", Period.LIFETIME, END,
+            profile=Profile(detect_away=True, charging_entity="sensor.status"),
+        )
+        self.assertEqual(report.efficiency.suspected_away_intervals, 1)
+        self.assertIsNone(report.efficiency.distance_per_kwh)
+
+    async def test_time_window(self):
+        await self.store.async_save_readings([
+            soc(START - 12 * HOUR, 30), soc(START - 5 * HOUR, 50),
+            ChargingSignal("binary_sensor.charging", START - MIN),
+        ])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 1)
+        await self.store.async_save_readings([soc(START - 11 * HOUR, 45)])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 0)
+
+    async def test_gap_and_noise(self):
+        await self.store.async_save_readings([
+            soc(START - 10 * HOUR, 40), VehicleGap(SOC, START - 9 * HOUR),
+            soc(START - 8 * HOUR, 55), soc(START - 7 * HOUR, 56),
+        ])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 1)
+
+    async def test_signal_and_hidden_home_event(self):
+        at = START - 15 * HOUR
+        await self.store.async_save_readings([
+            ChargingSignal("binary_sensor.charging", at),
+            soc(at - HOUR, 35), soc(at + 5 * HOUR, 45),
+        ])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 0)
+        await self.store.async_upsert([charge("hidden", at, .5)])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 1)
+        await self.store.async_save_readings([ChargingSignal("binary_sensor.charging", at + 7 * HOUR)])
+        self.assertEqual((await self.away_report()).efficiency.intervals, 0)
+
+    async def test_efficiency(self):
+        await self.store.async_save_readings([
+            odo(START - 48 * HOUR, 100), odo(START, 160),
+            soc(END - 48 * HOUR, 90), soc(START, 60), soc(END, 85),
+        ])
+        report = await self.store.async_statistics(
+            "charger", Period.LIFETIME, END, profile=Profile("EV", 80, SOC, ODO)
+        )
+        metric = report.efficiency
+        self.assertEqual(metric.intervals, 1)
+        self.assertEqual(metric.distance_per_kwh, 2)
+        self.assertEqual(metric.battery_distance_per_kwh, 2.5)
+        self.assertEqual(metric.charge_cycles, .25)
+        await self.store.async_save_readings([soc(START, 95)])
+        report = await self.store.async_statistics(
+            "charger", Period.LIFETIME, END, profile=Profile("EV", 80, SOC, ODO)
+        )
+        self.assertIsNone(report.efficiency.distance_per_kwh)
+        self.assertIsNone(report.efficiency.battery_distance_per_kwh)
+
+    async def test_unbounded_weighted_report(self):
+        times = [datetime(2025, 1, 1, tzinfo=UTC) + i * 12 * HOUR for i in range(55)]
+        await self.store.async_upsert([
+            charge(str(i), at, 60 if i == 1 else 30) for i, at in enumerate(times)
+        ])
+        await self.store.async_save_readings([
+            odo(at, (100 + i * 60) * 1.609344, "km") if i < 54 else odo(at, 3340)
+            for i, at in enumerate(times)
+        ])
+        report = await self.store.async_statistics(
+            "charger", Period.LIFETIME, times[-1] + 5 * HOUR, profile=Profile("EV", odo=ODO)
+        )
+        self.assertEqual(report.vehicle_name, "EV")
+        self.assertEqual(report.efficiency.unit, "mi")
+        self.assertEqual(report.efficiency.intervals, 54)
+        self.assertAlmostEqual(report.efficiency.distance_per_kwh, 3240 / 1650)
+
+    async def test_filtered_baseline(self):
+        at = datetime(2026, 2, 1, tzinfo=UTC)
+        await self.store.async_upsert([charge("jan", at - 24 * HOUR),
+                                       charge("slow", at - 8 * HOUR, 2), charge("feb", at)])
+        await self.store.async_save_readings([
+            odo(at - 24 * HOUR, 100), odo(at - 8 * HOUR, 115), odo(at, 120)
+        ])
+        report = await self.store.async_statistics(
+            "charger", Period.MONTH, at + 5 * HOUR, profile=Profile(odo=ODO), minimum_kw=1
+        )
+        self.assertEqual(report.efficiency.distance, 20)
+        history = await self.store.async_history("charger", minimum_kw=1, odo=ODO)
+        self.assertEqual(next(m for m in history.matches if m.event_id == "feb").distance_between, 20)
+
+    async def test_period_baseline(self):
+        at = datetime(2026, 2, 1, tzinfo=UTC)
+        await self.store.async_upsert([charge("jan", at - 24 * HOUR), charge("feb", at)])
+        await self.store.async_save_readings([odo(at - 24 * HOUR, 100), odo(at, 120)])
+        report = await self.store.async_statistics(
+            "charger", Period.MONTH, at + 5 * HOUR, profile=Profile(odo=ODO)
+        )
+        self.assertEqual(report.count, 1)
+        self.assertEqual(report.efficiency.distance, 20)
+        self.assertIsNone(report.efficiency.battery_distance_per_kwh)
 
     async def matches(self, threshold=1):
         return (await self.store.async_history("charger", threshold, soc=SOC, odo=ODO)).matches

@@ -53,6 +53,30 @@ flows = load_flow()
 
 
 class FlowTests(unittest.IsolatedAsyncioTestCase):
+    def test_detection(self):
+        values = dict(DEFAULT_OPTIONS, detect_away=True)
+        self.assertIsNone(flows._options(values))
+        values.update(soc_entity="sensor.soc")
+        self.assertTrue(flows._options(values)["detect_away"])
+        self.assertIsNone(flows._options(dict(values, charging_entity="sensor.soc")))
+        self.assertNotIn("charging_entity", flows._options(dict(
+            values, detect_away=False, charging_entity="binary_sensor.charging"
+        )))
+
+    def test_profile(self):
+        values = dict(DEFAULT_OPTIONS, vehicle_name=" EV ", capacity_kwh=72.5)
+        self.assertEqual(flows._options(values)["vehicle_name"], "EV")
+        for invalid in [0, -1, float("inf"), float("nan")]:
+            self.assertIsNone(flows._options(dict(values, capacity_kwh=invalid)))
+
+    def test_pricing(self):
+        values = dict(DEFAULT_OPTIONS, currency=" usd ", fixed_rate=0)
+        self.assertEqual(flows._options(values)["currency"], "USD")
+        self.assertIsNone(flows._options(dict(values, currency="$")))
+        self.assertIsNone(flows._options(dict(values, price_entity="sensor.rate")))
+        self.assertIsNone(flows._options(dict(values, fixed_rate=float("nan"))))
+        self.assertEqual(flows._options(dict(DEFAULT_OPTIONS, currency="USD")), DEFAULT_OPTIONS)
+
     def setUp(self):
         self.flow = flows.ChargeBuddyFlow()
         self.login = {"email": "user@example.invalid", "password": "dummy"}
@@ -75,7 +99,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         choices = selection["data_schema"]["charger"]["options"]
         self.assertNotEqual(choices[0]["label"], choices[1]["label"])
         form = await self.flow.async_step_charger({"charger": "1"})
-        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity"})
+        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity", "price_entity", "fixed_rate", "currency", "vehicle_name", "capacity_kwh", "detect_away", "charging_entity"})
         self.flow.async_set_unique_id.assert_awaited_once_with("opaque-two")
         result = await self.flow.async_step_preferences(DEFAULT_OPTIONS)
         self.assertEqual(result["data"], self.entry.data)
@@ -144,8 +168,8 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         flow = self.flow.async_get_options_flow(self.entry)
         flow.config_entry = self.entry
         form = await flow.async_step_init()
-        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity"})
-        for bad in ({"minimum_kwh": -1}, {"initial_days": 1.2}, {"cooldown_minutes": 0}):
+        self.assertEqual(set(form["data_schema"]), set(DEFAULT_OPTIONS) | {"odometer_entity", "soc_entity", "price_entity", "fixed_rate", "currency", "vehicle_name", "capacity_kwh", "detect_away", "charging_entity"})
+        for bad in ({"minimum_minutes": -1}, {"minimum_kw": float("nan")}, {"minimum_kwh": -1}, {"initial_days": 1.2}, {"cooldown_minutes": 0}):
             form = await flow.async_step_init(DEFAULT_OPTIONS | bad)
             self.assertEqual(form["errors"]["base"], "invalid_options")
         options = dict(DEFAULT_OPTIONS, automatic_sync=False, first_enabled=False,

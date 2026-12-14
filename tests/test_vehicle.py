@@ -21,6 +21,15 @@ def state(entity=SOC, value="90", unit="%", when=NOW):
 
 
 class VehicleTests(unittest.IsolatedAsyncioTestCase):
+    def test_active_signals(self):
+        entity = "binary_sensor.charging"
+        sources = {entity: ("charging",)}
+        for value in ("on", "Charging"):
+            self.assertEqual(vehicle._observation(state(entity, value), sources),
+                             vehicle.ChargingSignal(entity, NOW))
+        for value in ("off", "plugged_in", "not_charging", "unknown"):
+            self.assertIsNone(vehicle._observation(state(entity, value), sources))
+
     def setUp(self):
         self.hass = MagicMock()
         self.hass.config.components = {"recorder"}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0-beta.1 (local test build)
+
+- Added five local reporting periods, configurable filters, electricity
+  estimates, vehicle efficiency and optional detection of possible away charging.
+- Added the ChargeBuddy dashboard card with Dashboard, Stats and History tabs.
+  Install the JavaScript resource separately as described in INSTALL.md.
+- Added per-event estimates to recent history. Charts and charge details cover
+  up to 50 events. Period totals use all matching imported events.
+
 ## 0.2.0 (unreleased)
 
 ### Vehicle readings
